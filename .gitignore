@@ -1,0 +1,29 @@
+# Ignoring chain data
+# Exclude the actual chains/samples 
+*.chain
+*.h5
+*.hdf5
+*.npy
+chain_1.txt
+
+# If your chains are stored in a specific results folder, ignore the whole folder:
+outdir/
+chains/
+Chains/
+
+# --- Python Junk ---
+__pycache__/
+*.py[cod]
+*$py.class
+.venv
+env/
+build/
+dist/
+
+# --- Jupyter Notebooks ---
+.ipynb_checkpoints
+*/.ipynb_checkpoints/*
+
+# --- OS Specific ---
+.DS_Store
+Thumbs.db
