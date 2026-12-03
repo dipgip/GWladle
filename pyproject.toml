@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gwladle"
+version = "0.1.0"
+description = "Post-processing, model-comparison and ensemble diagnostics for Enterprise pulsar timing array MCMC chains"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "DallasD" }]
+dependencies = [
+    "numpy>=1.24",
+    "pandas>=2.0",
+    "matplotlib>=3.7",
+    "scipy>=1.10",
+    "arviz>=0.17,<1",
+    "xarray>=2023.1",
+    "netCDF4",
+    "emcee>=3.1",
+    "tqdm",
+    "fpdf2>=2.7",
+    "pillow",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "nbconvert", "ipykernel"]
+
+[tool.setuptools]
+packages = ["gwladle"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

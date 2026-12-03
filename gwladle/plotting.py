@@ -1,29 +1,32 @@
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import seaborn as sns
 from matplotlib.gridspec import GridSpec
 
 from .stats import compute_odds_ratio,compute_oddsratio_with_uncertainty
 
 import warnings
-try:
-    import corner
-except ImportError as e:
-    warnings.warn(f"{e}: corner package need for plot_corner_comparison()")
 
 #colors that I use throughout for the two models
 c_m0 = '#4C72B0' # Muted Blue
 c_m1 = '#DD8452' # Muted Orange
 
-def plot_nmodel_trace(hma, shade_models = False, show_stats = False, show_avg = False, figsize = (10,4),savefig = None):
+def plot_nmodel_trace(hma, shade_models = False, show_stats = False, show_avg = False, figsize = (10,4),savefig = None,
+                      window = None):
     """
-    Plota the trace of the Nmodel parameter in the Hypermodel chain.
+    Plots the trace of the Nmodel parameter in the Hypermodel chain.
+
+    window: (start, stop) tuple of iterations to zoom in on. Long chains look like a solid block,
+            so a window of a few thousand samples shows the model switching much more clearly.
+            Stats in the text box are always for the full chain.
     """
 
     fig, ax = plt.subplots(figsize=figsize)
     nmod = hma.chain[:, hma.nmodel_idx]
     iterations = np.arange(len(nmod))
+    if window is not None:
+        sl = slice(*window)
+        nmod, iterations = nmod[sl], iterations[sl]
 
     ax.plot(iterations,nmod, lw=0.5, color='#333333', alpha=0.5)
     ax.axhline(0.5, color='black', ls='--', lw=1.5)
@@ -39,7 +42,7 @@ def plot_nmodel_trace(hma, shade_models = False, show_stats = False, show_avg = 
 
     if show_avg: #think I want to make this its own figure below the trace
         #plots running average of Nmodel -> idk seemed like fun
-        running_avg = np.cumsum(nmod) / (iterations+1)
+        running_avg = np.cumsum(nmod) / np.arange(1, len(nmod) + 1)
         ax.plot(iterations,running_avg, lw=0.4, color='firebrick')
 
     
@@ -47,11 +50,12 @@ def plot_nmodel_trace(hma, shade_models = False, show_stats = False, show_avg = 
     ax.set_xlabel('Iteration')
 
     ax.set_title('Trace plot: Nmodel')
-    ax.legend()
+    if shade_models:
+        ax.legend(loc="lower right")
 
     if show_stats:
         # Add text box with stats of run
-        prev = hma.model_samples()
+        prev = hma.model_fractions()
         stats_text = (
             f"Switch rate: {hma.switch_rate:.4f}\n"
             f"Model 0: {prev[0]:.1%}\n"
@@ -71,8 +75,11 @@ def plot_shared_parameters(hma, param_names):
     m1_df = hma.get_model_chain(1)
     
 
-    #get the shared paramters
-    shared_pars = [p for p in param_names if p in m0_df.columns and p in m1_df.columns]
+    #get the shared paramters -> exact names or substrings (e.g. 'J1909' or 'gamma')
+    if isinstance(param_names, str):
+        param_names = [param_names]
+    shared_pars = [c for c in m0_df.columns
+                   if c in m1_df.columns and any(t == c or t in c for t in param_names)]
     if not shared_pars:
         print("NO SHARED PARAMETERS")
         return None
@@ -80,11 +87,7 @@ def plot_shared_parameters(hma, param_names):
     ncols = 3
     nrows = int(np.ceil(len(shared_pars) / ncols))
     fig, axes = plt.subplots(nrows, ncols, figsize=(12, 3* nrows))
-
-    if len(shared_pars) == 1:
-        axes = np.array([axes])
-    else:
-        axes = axes.flatten()
+    axes = np.atleast_1d(axes).flatten()
     
     #plot shared
     for i, name in enumerate(shared_pars):
@@ -107,7 +110,7 @@ def plot_shared_parameters(hma, param_names):
     handles, labels = axes[0].get_legend_handles_labels()
     fig.legend(handles, labels, loc = 'upper right')
 
-    fig.suptitle("shared Model Parameters",fontsize=14,fontweight='bold',y=1.01)
+    fig.suptitle("Shared Model Parameters",fontsize=14,fontweight='bold',y=1.01)
     plt.tight_layout()
 
     return fig
@@ -128,11 +131,7 @@ def plot_all_parameters(hma,):
     ncols = 3
     nrows = int(np.ceil(len(all_params) / ncols))
     fig, axes = plt.subplots(nrows, ncols, figsize=(12, 3 * nrows))
-    
-    if len(all_params) == 1:
-        axes = np.array([axes])
-    else:
-        axes = axes.flatten()
+    axes = np.atleast_1d(axes).flatten()
     
     for i, name in enumerate(all_params):
         ax = axes[i]
@@ -390,8 +389,6 @@ def plot_running_bf(hma, m1_id=1, m0_id=0, stepsize=50, figsize = (10,6)):
     #fixing up the plot more
     plt.setp(ax1.get_xticklabels(),visible = False)
 
-    plt.tight_layout()
-
     return fig
 
 
@@ -639,6 +636,11 @@ def plot_corner_comparison(psc, params, model_ids= (0, 1),
     """
     
     
+    try:
+        import corner  # optional dependency, only needed here
+    except ImportError as e:
+        raise ImportError("plot_corner_comparison() needs the corner package: pip install corner") from e
+
     fig = plt.figure(figsize=figsize)
     
     colors = ['#457B9D', '#E63946']
@@ -664,3 +666,52 @@ def plot_corner_comparison(psc, params, model_ids= (0, 1),
     fig.suptitle('Model Comparison (Corner Plots)', fontsize=14, y=0.995)
     
     return fig
+
+
+# correctly spelled alias, the original name is kept so older notebooks still work
+plot_unique_parameters = plot_unique_paramters
+
+
+def plot_mcmc_pp(ranks, show_stats=True, figsize=(6, 6)):
+    """
+    P-P plot of the truth's rank in each realization's posterior (from
+    ``EnterpriseDiagnosticTool.check_95CI_recovery``). A calibrated pipeline gives
+    uniform ranks, so the curve should stay inside the binomial sigma bands.
+
+    Returns the figure and (if show_stats) a dict with the K-S statistic and p-value.
+    """
+    from scipy.stats import kstest
+
+    emp_probs = np.sort(ranks)
+    n = len(ranks)
+    theory_prob = np.linspace(0, 1, n)
+
+    fig, ax = plt.subplots(figsize=figsize)
+
+    # binomial sigma at each point
+    sigmas = np.sqrt(theory_prob * (1 - theory_prob) / n)
+    for k, a in zip((1, 2, 3), (0.4, 0.3, 0.2)):
+        ax.fill_between(theory_prob, theory_prob - k*sigmas, theory_prob + k*sigmas,
+                        color='gray', alpha=a, label=rf'${k}\sigma$ region')
+
+    ax.plot([0, 1], [0, 1], 'k--', alpha=0.7)
+    ax.plot(theory_prob, emp_probs, color=c_m0, lw=2, label='PP curve')
+
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.set_aspect('equal')
+    ax.set_title(f'P-P Plot: {n} Realizations')
+    ax.set_xlabel('Theoretical Cumulative Probability')
+    ax.set_ylabel('Empirical Cumulative Probability')
+    ax.legend(loc='upper left')
+    ax.grid(alpha=0.2)
+
+    stats = None
+    if show_stats:
+        ks_stat, p_value = kstest(ranks, 'uniform')
+        # use (i+1)/(n+1) here so the band never has zero width at the end points
+        expected = np.arange(1, n + 1) / (n + 1)
+        band = 2 * np.sqrt(expected * (1 - expected) / n)
+        stats = {"ks_statistic": ks_stat, "p_value": p_value,
+                 "frac_within_2sigma": float(np.mean(np.abs(emp_probs - expected) <= band))}
+    return fig, stats

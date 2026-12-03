@@ -1,34 +1,102 @@
 # GWladle
 
-Post-processing and visualization tools for pulsar timing array (PTA) MCMC chains produced by
-[Enterprise](https://github.com/nanograv/enterprise) and PTMCMCSampler.
+**Post-processing, model comparison and ensemble diagnostics for pulsar timing array (PTA) MCMC chains.**
 
-The Python package is `gwladle`. It has two main parts:
+PTAs search for a nanohertz gravitational-wave background by timing dozens of millisecond pulsars
+over decades. Analyses with [Enterprise](https://github.com/nanograv/enterprise) and
+PTMCMCSampler produce large MCMC chains that need turning into answers. GWladle covers two common jobs:
 
-**HyperModel (product-space) analysis**: `HMChain`
-- Load a HyperModel chain (`chain_1.txt` + `pars.txt`), apply burn-in, and split samples by model
-- Odds ratios (Bayes factors) from model sample counts, with autocorrelation thinning and
-  bootstrap / block-bootstrap uncertainties
-- Plots: `nmodel` trace, running odds ratio, odds-ratio distribution, model fractions,
-  and shared vs model-specific parameter posteriors
-- Configurable PDF report generation
+1. **Model comparison with a HyperModel (product-space) run:** does the data prefer a
+   gravitational-wave background with Hellings–Downs correlations (HD) over an uncorrelated common
+   process (CURN)? GWladle computes the odds ratio, puts an honest error bar on it, checks it has converged,
+   and builds a PDF report.
+2. **Pipeline validation across many simulated realizations:** inject a known signal into many
+   noise realizations, analyse each one, then check that the injection is recovered at the right rate
+   (credible-interval coverage, P-P plots, K-S tests), and find the realizations that went wrong.
 
-**Ensemble diagnostics across many runs**: `EnterpriseDiagnosticTool`
-- Combine many Enterprise output directories into a single NetCDF file (xarray / ArviZ)
-- Compare posteriors across realizations against injected values
-- 95% credible-interval recovery, ensemble and truth z-scores, diagnostic heatmaps,
-  and outlier reports
+<p align="center">
+  <img src="docs/nmodel_trace.png" width="48%" alt="HyperModel nmodel trace switching between CURN and HD">
+  <img src="docs/running_odds_ratio.png" width="48%" alt="Running odds ratio converging with chain length">
+</p>
+<p align="center">
+  <img src="docs/ensemble_posteriors.png" width="58%" alt="GWB posteriors from 30 realizations with injected values; one biased realization stands out">
+  <img src="docs/pp_plot.png" width="34%" alt="P-P plot of truth ranks inside binomial sigma bands">
+</p>
 
-## Layout
+*All figures come from the example notebooks, which run on synthetic data with known injected values (see below).*
+
+## Features
+
+| | |
+|---|---|
+| **`HMChain`** | Loads a HyperModel chain, applies burn-in, splits samples by model, works out which parameters are shared and which are unique to a model, gives the switch rate, and converts to ArviZ. |
+| **Odds ratios** (`gwladle.stats`) | Odds ratio from sample counts, autocorrelation-thinned estimate, and i.i.d. or **block bootstrap** uncertainties (the block bootstrap accounts for MCMC autocorrelation). Split-R̂ diagnostic. |
+| **HyperModel plots** (`gwladle.plotting`) | `nmodel` trace with model shading, running odds ratio with a convergence panel, bootstrap distribution, model-fraction charts, shared/unique parameter posteriors. |
+| **`EnterpriseDiagnosticTool`** | Combines hundreds of `sim_*/chain_1.txt` runs (with mismatched lengths handled) into **one NetCDF file** via xarray/ArviZ for fast, memory-light analysis. Includes 95% CI recovery, P-P plots with K-S tests, ensemble and truth z-score heatmaps, outlier ranking, CSV/plot outlier export, and per-pulsar traces and corner plots. |
+| **PDF reports** (`gwladle.utils`) | A configurable layout (sections, columns, stacked plots, tables, text) rendered with fpdf2. |
+| **Mock data** (`gwladle.mock`) | Generates Enterprise-format chains with known truths, so everything here is reproducible and testable without real data. |
+
+## Quick start
+
+```bash
+git clone https://github.com/dipgip/GWladle.git && cd GWladle
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+
+python scripts/generate_mock_data.py   # writes synthetic chains to data/mock/ (~45 MB, a few seconds)
+pytest                                 # 34 tests
+jupyter lab examples/
+```
+
+```python
+from gwladle import HMChain, load_hypermodel_chain, compute_oddsratio_with_uncertainty, plot_running_bf
+
+chain, params = load_hypermodel_chain("path/to/hypermodel_run")   # chain_1.txt + pars.txt
+hma = HMChain(chain, params, burn=0.25)
+
+bf, err = compute_oddsratio_with_uncertainty(hma, method="block")
+print(f"HD:CURN odds ratio = {bf:.2f} ± {err:.2f}  (switch rate {hma.switch_rate:.3f})")
+plot_running_bf(hma)
+```
+
+```python
+from gwladle import EnterpriseDiagnosticTool
+
+tool = EnterpriseDiagnosticTool(master_dir="path/to/sim_runs", netcdf_file="runs.nc")  # converts once, reloads after
+results, missed = tool.check_95CI_recovery("gw_log10_A", truth_value=-14.62)
+metrics = tool.calculate_ensemble_metrics(truths_dict=truths)
+tool.plot_diagnostic_heatmap(metrics, metric="Z_score_Truth")
+```
+
+## Examples
+
+| Notebook | What it shows |
+|---|---|
+| [`01_hypermodel_model_comparison.ipynb`](examples/01_hypermodel_model_comparison.ipynb) | CURN vs HD on a chain built with a true odds ratio of 3. It recovers **2.97 ± 0.05**, then checks convergence, plots the posteriors, and generates the PDF report. |
+| [`02_ensemble_diagnostics.ipynb`](examples/02_ensemble_diagnostics.ipynb) | 30 realizations of an injected background. Shows 95% CI coverage (28/30), a P-P plot (K-S p = 0.89), and outlier detection, which finds the realization deliberately biased by 6σ. |
+
+## About the data
+
+The notebooks use **synthetic** chains generated by `gwladle.mock`. They are written in exactly the
+format Enterprise/PTMCMCSampler produces (`chain_1.txt` with `lnpost, lnlike, chain_accept, pt_accept`
+columns appended, plus `pars.txt`). The samples are autocorrelated, have burn-in transients and
+correlated parameters, and model switching is a Markov process. Pulsar names are from the public NANOGrav
+pulsar list and are only labels. No real PTA data or unpublished results are included.
+
+Because every injected value is known, the examples double as an end-to-end check that the tools
+recover the right answer.
+
+## Project layout
 
 ```
 gwladle/
-  core.py       HMChain, chain loaders, EnterpriseDiagnosticTool
-  stats.py      odds ratios and uncertainties, split R-hat
-  plotting.py   HyperModel plots
-  utils.py      PDF report builder
+  core.py        HMChain, chain loaders, EnterpriseDiagnosticTool
+  stats.py       odds ratios, bootstrap uncertainties, split R-hat
+  plotting.py    HyperModel and calibration plots
+  utils.py       PDF report builder
+  mock.py        synthetic Enterprise-format chains with known truths
+examples/        walkthrough notebooks
+scripts/         generate_mock_data.py
+tests/           pytest suite (runs on mock data)
 ```
 
-## Status
-
-This is research code under active development. Example notebooks and tests are coming.

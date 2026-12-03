@@ -156,7 +156,7 @@ def load_model_labels(chaindir, labels_file = "model_labels.json"):
     """
     labels_path = Path(chaindir) / labels_file
     if not labels_path.exists():
-        print(f"Warning: Model labels not found at {labels_file}")
+        print(f"Warning: Model labels not found at {labels_path}")
         return {}
     with open(labels_path, 'r') as f:
         mlab = json.load(f)
@@ -165,26 +165,35 @@ def load_model_labels(chaindir, labels_file = "model_labels.json"):
 
 
 class EnterpriseDiagnosticTool:
-    def __init__(self, 
+    """
+    Diagnostics for a batch of Enterprise runs (e.g. many noise realizations of the same injection).
+
+    The chains are combined once into a single NetCDF file (via xarray/ArviZ), which is much
+    faster and lighter on memory to work with than re-reading hundreds of text chains.
+
+    Ways to build it:
+        EnterpriseDiagnosticTool(netcdf_file='analysis.nc')                      # load an existing file
+        EnterpriseDiagnosticTool(master_dir='path/to/chains')                    # read pars only, convert later
+        EnterpriseDiagnosticTool(master_dir='path/to/chains', auto_convert=True) # convert now and load
+    """
+    def __init__(self,
                  master_dir = None,
                  netcdf_file = None,
                  n_chains = None,
-                 auto_convert = False, burn_frac = 0.25, thin = 10):
+                 auto_convert = False, burn_frac = 0.25, thin = 10,
+                 overwrite = False):
 
         #Master_dir is top director where all directories containting output from enterprise live
-        #updating this to be more flexible with out I instantiate everything.
-        #add more do the init above
         #look at all cases below when doing it
         # 1: A cdf.nc file is already given!
         # 2: A directory for chains is given!
         # 3: Neither is given!
-        # 4: I don't know.... anything?
-        
+
         self.idata = None
         self.param_names = None #will load later based on which scenario
-        self.master_dir = master_dir
-        
-        #check existence first
+        self.master_dir = Path(master_dir) if master_dir is not None else None
+
+        #check existence first -> quicker exit if there is an error
         if master_dir is None and netcdf_file is None:
             raise ValueError(
                 "Must provide either master_dir or netcdf_file\n"
@@ -192,62 +201,36 @@ class EnterpriseDiagnosticTool:
                 "  EnterpriseDiagnosticTool(master_dir='/path/to/chains')\n"
                 "  EnterpriseDiagnosticTool(netcdf_file='analysis.nc')\n"
                 "  EnterpriseDiagnosticTool(master_dir='/path', auto_convert=True)")
-         
-        # First case is a cdf.nc is given so we should just load it
-        if netcdf_file is not None:
-            netcdf_path = Path(netcdf_file)
-            if netcdf_path.exists():
-                print(f"Loading existing NetCDF file: {netcdf_path}")
-                self.load_netcdf(netcdf_path) #call loading function
-                self.param_names = self.idata.posterior.data_vars #we load the data from the netcdf loaded
 
-                #this was something that claude added when I had it check my logic
-                # Try to infer master_dir from NetCDF attributes if available
-                if master_dir is None and hasattr(self.idata, 'attrs'):
-                    master_dir = self.idata.attrs.get('master_dir', None)
-            #this was also suggest as an extra catch 
-            elif master_dir is None:
-                raise FileNotFoundError(
-                    f"NetCDF file {netcdf_path} does not exist and no master_dir provided"
-                )
+        netcdf_path = Path(netcdf_file) if netcdf_file is not None else None
+
+        # First case: a NetCDF file already exists, so just load it (unless asked to rebuild it)
+        if netcdf_path is not None and netcdf_path.exists() and not (overwrite and self.master_dir):
+            print(f"Loading existing NetCDF file: {netcdf_path}")
+            self.load_netcdf(netcdf_path) #call loading function
+            self.param_names = list(self.idata.posterior.data_vars) #we load the data from the netcdf loaded
+            return
+
+        #this was suggested as an extra catch
+        if self.master_dir is None:
+            raise FileNotFoundError(f"NetCDF file {netcdf_path} does not exist and no master_dir provided")
+
+        # Second case: a directory of chains, read the parameter names and convert if asked
+        if not self.master_dir.exists():
+            raise FileNotFoundError(f"Master directory not found: {self.master_dir}")
+        self.param_names = self._load_param_names()
+
+        # auto convert, or a netcdf name was given that doesn't exist yet -> make it
+        if auto_convert or netcdf_path is not None:
+            if netcdf_path is None:
+                # Make the netcdf with a standard name if none was chosen
+                netcdf_path = self.master_dir / "analysis_chains.nc"
+            if netcdf_path.exists() and not overwrite:
+                print(f"Found existing NetCDF file: {netcdf_path} (pass overwrite=True to rebuild)")
+                self.load_netcdf(netcdf_path)
             else:
-                print(f"NetCDF file {netcdf_path} will be created from {master_dir}")
-        
-        # second case is they give a directory with chain files so we convert to netcdf
-        elif master_dir is not None:
-            self.master_dir = Path(master_dir)
-            if not self.master_dir.exists():
-                raise FileNotFoundError(f"Master directory not found: {self.master_dir}")
-            
-            # Load parameter names
-            self.param_names = self._load_param_names()
-            
-            # auto convert, changed to include a param so user can decide
-            if auto_convert:
-                if netcdf_file is None:
-                    # Make the netcdf. Will eventually allow a name to be chosen but if auto convert give a standard name
-                    netcdf_file = self.master_dir / "analysis_chains.nc"
-                
-                netcdf_path = Path(netcdf_file)
-                
-                #another check that was added
-                # need to work on my flow and catch of things 
-                # Check if NetCDF already exists
-                if netcdf_path.exists():
-                    print(f"Found existing NetCDF file: {netcdf_path}")
-                    user_input = input("Overwrite? (y/n): ").lower()
-                    if user_input != 'y':
-                        print("Loading existing file...")
-                        self.load_netcdf(netcdf_path)
-                        return
-                
-                self.convert_to_netcdf(
-                    output_file=netcdf_path,
-                    burn_frac=burn_frac,
-                    thin=thin,
-                    n_chains=n_chains
-                )
-        
+                self.convert_to_netcdf(output_file=netcdf_path, burn_frac=burn_frac,
+                                       thin=thin, n_chains=n_chains)
 
     ##############
     # SETUP and HELPERS
@@ -266,8 +249,8 @@ class EnterpriseDiagnosticTool:
             return [line.strip() for line in f if line.strip()]
         
     def _get_text_label(self,name):
-        """ 
-        Helper to make the labels better in plots. Which is condensing the to LaTex and simplifying to \gamma etc. 
+        r"""
+        Helper to make the labels better in plots. Which is condensing the to LaTex and simplifying to \gamma etc.
         """
         return name.replace('_', ' ').replace('log10','log').title()
     
@@ -330,6 +313,9 @@ class EnterpriseDiagnosticTool:
             ds = xr.Dataset.from_dataframe(df_cleaned)
             ds = ds.rename({'index': 'draw'}).expand_dims(chain=[cf.parent.name])
             datasets.append(ds)
+
+        if not datasets:
+            raise FileNotFoundError(f"No usable chain_1.txt files found under {self.master_dir}")
 
         # Concatenate with an 'Outer Join'
         # If one chain is shorter, xarray fills missing draws with NaN #had help from Gemini with xr and concatenation, Arviz ignores NaN or at least it can
@@ -549,7 +535,7 @@ class EnterpriseDiagnosticTool:
 
         plt.show()
 
-    def plot_2D_posteriors(self,search_terms,truths=None,):
+    def plot_2D_posteriors(self,search_terms,truths=None, show_plot=True):
         """Plots the 2D posteriors of a pulsar with the GWB params"""
 
         all_vars = list(self.idata.posterior.data_vars) # get all variables!!
@@ -563,14 +549,17 @@ class EnterpriseDiagnosticTool:
 
         var_truths = self._get_truths(vars_to_plot, truths)
         
-        az.plot_pair(self.idata, var_names=vars_to_plot,
+        axes = az.plot_pair(self.idata, var_names=vars_to_plot,
                      kind='kde',kde_kwargs={'hdi_probs': [0.68, 0.95],'contourf_kwargs': {'cmap': 'gray', 'alpha': 0.6},
                                             'contour_kwargs': {'colors': 'black', 'linewidths': 0.5}},
                      marginals=True, marginal_kwargs={'color': 'black', 'fill_kwargs': {'alpha': 0.2}},
                      reference_values=var_truths, 
                      reference_values_kwargs={'color': 'red', 'marker': 's'},
                      backend_kwargs={'constrained_layout':True})
-        plt.show()
+        fig = np.atleast_1d(axes).ravel()[0].get_figure()
+        if show_plot:
+            plt.show()
+        return fig
 
             
     ################################################################################
@@ -788,13 +777,14 @@ class EnterpriseDiagnosticTool:
         return pd.DataFrame(metrics)
     
     #to make visual heatmap of the above function
-    def plot_diagnostic_heatmap(self, metrics_df, metric='Z_Score_Ensemble', cmap='RdBu_r'):
+    def plot_diagnostic_heatmap(self, metrics_df, metric='Z_Ensemble', cmap='RdBu_r'):
         """
         Plots a heatmap of a specific metric across parameters and realizations.
         Useful for spotting 'bad' pulsars or outlier chains.
         """
         # Pivot the data so Realizations are rows and Parameters are columns
         pivot_df = metrics_df.pivot(index='Realization', columns='Parameter', values=metric)
+        pivot_df = pivot_df.dropna(axis=1, how='all') #e.g. sampler columns have no truth value
         
         # Calculate dynamic figure size based on the number of parameters
         fig_width = max(10, len(pivot_df.columns) * 0.5)
@@ -934,7 +924,7 @@ class EnterpriseDiagnosticTool:
         for r_idx in realization_indices:
             chain_name = self.idata.posterior.chain.values[r_idx]
             if 'Truth' in df.columns:
-                df[f'Real_{chain_name}_bias'] = df[f'Real_{chain_name}_mean'] - df['Truth']
+                df[f'realization_{chain_name}_bias'] = df[f'realization_{chain_name}_mean'] - df['Truth']
         
         return df.style.background_gradient(subset=[c for c in df.columns if 'bias' in c], 
                                         cmap='RdYlGn_r', vmin=-3, vmax=3)
@@ -984,15 +974,16 @@ class EnterpriseDiagnosticTool:
                 Dictionary containting the truths of the parameters
         
         """
-        stats = self.calculate_Zscore(truths_dict)
-        outliers = stats[stats['Z'].abs() >= sigma_threshold]
+        stats = self.calculate_ensemble_metrics(truths_dict=truths_dict)
+        outliers = stats[stats['Z_score_Truth'].abs() >= sigma_threshold]
         outlier_path = Path(output_dir)
         outlier_path.mkdir(parents=True, exist_ok=True)
         
         problem_pulsars = set([p.split('_')[0] for p in outliers['Parameter'] if "_" in p]) 
         for psr in problem_pulsars:
-            self.plot_2D_posteriors(psr, truths=truths_dict)
-            plt.savefig(outlier_path / f"{psr}_interference.png", bbox_inches='tight')
-            plt.close()
+            fig = self.plot_2D_posteriors(psr, truths=truths_dict, show_plot=False)
+            fig.savefig(outlier_path / f"{psr}_interference.png", bbox_inches='tight')
+            plt.close(fig)
 
-        outliers.to_csv(outlier_path / "outlier_list.csv")
+        outliers.to_csv(outlier_path / "outlier_list.csv", index=False)
+        return outliers

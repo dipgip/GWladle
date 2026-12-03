@@ -27,3 +27,11 @@ dist/
 # --- OS Specific ---
 .DS_Store
 Thumbs.db
+# --- Generated data / outputs ---
+data/
+*.nc
+outliers/
+examples/output/
+!docs/*.png
+*.egg-info/
+.pytest_cache/

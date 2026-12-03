@@ -1,4 +1,5 @@
 from fpdf import FPDF
+from fpdf.enums import XPos, YPos
 import datetime
 import os,glob
 import matplotlib.pyplot as plt
@@ -39,7 +40,7 @@ class HMReport(FPDF):
             #defaults to full page space
             self.set_left_margin(10)
         
-        self.cell(0, 10, label, ln=True)
+        self.cell(0, 10, label, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
         self.set_draw_color(*self.accent_color)
         if align:
@@ -84,7 +85,7 @@ def generate_pdf_report(output_path, chain_id, run_info, stats_data, plot_paths,
     # make the initial header/title
     pdf.set_font("helvetica", "B", 22)
     pdf.set_text_color(40, 40, 40)
-    pdf.cell(0, 15, chain_id, ln=True)
+    pdf.cell(0, 15, chain_id, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.set_font("helvetica", "", 10)
     pdf.set_text_color(80, 80, 80)
     pdf.multi_cell(0, 5, f"Run Details: {run_info}")
