@@ -88,7 +88,7 @@ def compute_oddsratio_with_uncertainty(hma,
         #get autocorrelatin to create block sizes off of
         tau = int(np.ceil(emcee.autocorr.integrated_time(nmodel_vals[:,np.newaxis])[0]))
         block_size = int(2*tau) #twice autocorrelation
-        n_blocks = int(np.ceil(n_samples // block_size))
+        n_blocks = int(np.ceil(n_samples / block_size))
         block_sets = np.arange(block_size) #helps with speed to premake this template for use
     
     #loop through iterations (number of bootstraps)
@@ -96,7 +96,7 @@ def compute_oddsratio_with_uncertainty(hma,
 
         #check block again to go here -> this allows a default to be normal 
         if method == 'block':
-            starting_points = np.random.randint(0, n_samples - block_size, size = n_blocks)
+            starting_points = np.random.randint(0, n_samples - block_size + 1, size = n_blocks)
             idx = (starting_points[:,None] + block_sets).ravel() #quickly make 1d idexes for the nmodel locations 
             resampled = nmodel_vals[idx[:n_samples]] #if the length is greater than samples, it will from the block creation, we only go up to the same amount
         # Resample with replacement
