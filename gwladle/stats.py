@@ -44,7 +44,8 @@ def compute_oddsratio_thinned(hma, m1_id = 1, m0_id=0, weight_ratio = 1.0):
         warnings.warn(f"Chain to short for reliable autocorrelation. Falling back to safe thining for calculation.")
         thin = max(1,len(nmodel) // 100)
 
-    n_samples = np.round(np.random.choice(nmodel.copy(), int(thin)))
+    # keep every tau-th sample so the remaining samples are roughly independent
+    n_samples = np.round(nmodel[::thin]).astype(int)
 
     n1 = np.sum(n_samples == m1_id)
     n0 = np.sum(n_samples == m0_id)
