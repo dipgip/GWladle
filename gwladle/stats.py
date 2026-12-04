@@ -44,7 +44,8 @@ def compute_oddsratio_thinned(hma, m1_id = 1, m0_id=0, weight_ratio = 1.0):
         warnings.warn(f"Chain to short for reliable autocorrelation. Falling back to safe thining for calculation.")
         thin = max(1,len(nmodel) // 100)
 
-    n_samples = np.round(np.random.choice(nmodel.copy(), int(thin)))
+    # keep every tau-th sample so the remaining samples are roughly independent
+    n_samples = np.round(nmodel[::thin]).astype(int)
 
     n1 = np.sum(n_samples == m1_id)
     n0 = np.sum(n_samples == m0_id)
@@ -87,7 +88,7 @@ def compute_oddsratio_with_uncertainty(hma,
         #get autocorrelatin to create block sizes off of
         tau = int(np.ceil(emcee.autocorr.integrated_time(nmodel_vals[:,np.newaxis])[0]))
         block_size = int(2*tau) #twice autocorrelation
-        n_blocks = int(np.ceil(n_samples // block_size))
+        n_blocks = int(np.ceil(n_samples / block_size))
         block_sets = np.arange(block_size) #helps with speed to premake this template for use
     
     #loop through iterations (number of bootstraps)
@@ -95,7 +96,7 @@ def compute_oddsratio_with_uncertainty(hma,
 
         #check block again to go here -> this allows a default to be normal 
         if method == 'block':
-            starting_points = np.random.randint(0, n_samples - block_size, size = n_blocks)
+            starting_points = np.random.randint(0, n_samples - block_size + 1, size = n_blocks)
             idx = (starting_points[:,None] + block_sets).ravel() #quickly make 1d idexes for the nmodel locations 
             resampled = nmodel_vals[idx[:n_samples]] #if the length is greater than samples, it will from the block creation, we only go up to the same amount
         # Resample with replacement
@@ -126,6 +127,53 @@ def compute_oddsratio_with_uncertainty(hma,
         return np.mean(bfs_finite), np.std(bfs_finite), bfs #last one is used for plotting later
     else: 
         return np.mean(bfs_finite), np.std(bfs_finite)
+
+
+def compute_oddsratio_transitions(hma, m1_id=1, m0_id=0, weight_ratio=1.0):
+    """
+    Odds ratio with an uncertainty from counting model transitions in the chain
+    (the same estimate as enterprise_extensions.model_utils.odds_ratio).
+
+    Each stay in a model counts as one independent visit, so the error depends on
+    how many times the chain switched models. 
+    
+    Uses the full chain in its original order
+
+    :param hma: HMChain
+    :param m1_id: model in the numerator
+    :param m0_id: model in the denominator
+    :param weight_ratio: prior weight ratio (weight_M1 / weight_M0)
+    :return: (bf, sigma)
+    """
+    states = np.round(hma.chain[:, hma.nmodel_idx])
+    in_m1 = states == m1_id
+    in_m0 = states == m0_id
+
+    n1 = np.sum(in_m1)
+    n0 = np.sum(in_m0)
+
+    if n0 == 0:
+        warnings.warn(f"No samples in model {m0_id}, return infinite Bayes Factor")
+        return np.inf, 0.0
+    if n1 == 0:
+        warnings.warn(f"No samples in model {m1_id}, return zero Bayes Factor")
+        return 0.0, 0.0
+
+    bf = (n1 / n0) / weight_ratio
+
+    #number of times the chain leaves each model (in model at i, not at i+1)
+    leave_m1 = np.sum(in_m1[:-1] & ~in_m1[1:])
+    leave_m0 = np.sum(in_m0[:-1] & ~in_m0[1:])
+
+    if leave_m1 == 0 or leave_m0 == 0:
+        warnings.warn("Chain never left one of the models, uncertainty can't be estimated")
+        return bf, np.nan
+
+    #relative variance of each count: 1/visits - 1/samples
+    sigma = bf * np.sqrt((n1 - leave_m1) / (n1 * leave_m1)
+                         + (n0 - leave_m0) / (n0 * leave_m0))
+    return bf, sigma
+
 
 def compute_split_rhat(samples, num_splits=2):
     """Gelman-Rubin diagnostic by splitting a single chain."""

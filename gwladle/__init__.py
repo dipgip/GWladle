@@ -7,6 +7,7 @@ from .core import (HMChain,
 from .stats import (compute_odds_ratio,
                     compute_oddsratio_thinned,
                     compute_oddsratio_with_uncertainty,
+                    compute_oddsratio_transitions,
                     compute_split_rhat)
 
 #plotting imports
