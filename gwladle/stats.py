@@ -128,6 +128,53 @@ def compute_oddsratio_with_uncertainty(hma,
     else: 
         return np.mean(bfs_finite), np.std(bfs_finite)
 
+
+def compute_oddsratio_transitions(hma, m1_id=1, m0_id=0, weight_ratio=1.0):
+    """
+    Odds ratio with an uncertainty from counting model transitions in the chain
+    (the same estimate as enterprise_extensions.model_utils.odds_ratio).
+
+    Each stay in a model counts as one independent visit, so the error depends on
+    how many times the chain switched models. 
+    
+    Uses the full chain in its original order
+
+    :param hma: HMChain
+    :param m1_id: model in the numerator
+    :param m0_id: model in the denominator
+    :param weight_ratio: prior weight ratio (weight_M1 / weight_M0)
+    :return: (bf, sigma)
+    """
+    states = np.round(hma.chain[:, hma.nmodel_idx])
+    in_m1 = states == m1_id
+    in_m0 = states == m0_id
+
+    n1 = np.sum(in_m1)
+    n0 = np.sum(in_m0)
+
+    if n0 == 0:
+        warnings.warn(f"No samples in model {m0_id}, return infinite Bayes Factor")
+        return np.inf, 0.0
+    if n1 == 0:
+        warnings.warn(f"No samples in model {m1_id}, return zero Bayes Factor")
+        return 0.0, 0.0
+
+    bf = (n1 / n0) / weight_ratio
+
+    #number of times the chain leaves each model (in model at i, not at i+1)
+    leave_m1 = np.sum(in_m1[:-1] & ~in_m1[1:])
+    leave_m0 = np.sum(in_m0[:-1] & ~in_m0[1:])
+
+    if leave_m1 == 0 or leave_m0 == 0:
+        warnings.warn("Chain never left one of the models, uncertainty can't be estimated")
+        return bf, np.nan
+
+    #relative variance of each count: 1/visits - 1/samples
+    sigma = bf * np.sqrt((n1 - leave_m1) / (n1 * leave_m1)
+                         + (n0 - leave_m0) / (n0 * leave_m0))
+    return bf, sigma
+
+
 def compute_split_rhat(samples, num_splits=2):
     """Gelman-Rubin diagnostic by splitting a single chain."""
     n_per_split = len(samples) // num_splits
